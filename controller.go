@@ -24,6 +24,7 @@ type StreamController[T any] struct {
 	subs         map[*Subscription[T]]struct{}
 	pending      []Event[T]
 	everListened bool
+	started      bool
 
 	input   chan Event[T]
 	closing chan struct{}
@@ -57,11 +58,20 @@ func newController[T any](broadcast bool, opts ...ControllerOption) *StreamContr
 		done:      make(chan struct{}),
 	}
 	c.stream = &Stream[T]{c: c}
+	return c
+}
 
+// ensureStartedLocked starts the dispatcher and the finalizer on first use.
+// c.mu must be held. Controllers are lazy so that unlistened transformed
+// streams do not keep any goroutine alive.
+func (c *StreamController[T]) ensureStartedLocked() {
+	if c.started {
+		return
+	}
+	c.started = true
 	c.wg.Add(1) // dispatcher
 	go c.run()
 	go c.finalize()
-	return c
 }
 
 // Stream returns the stream owned by the controller. The same pointer is
@@ -128,6 +138,7 @@ func (c *StreamController[T]) add(ctx context.Context, ev Event[T]) error {
 		c.mu.Unlock()
 		return ErrClosed
 	}
+	c.ensureStartedLocked()
 	if !c.broadcast && !c.everListened {
 		limit := c.opts.preListenBuffer
 		if limit >= 0 && len(c.pending) >= limit {
@@ -157,6 +168,15 @@ func (c *StreamController[T]) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		if c.st != stateOpen {
+			c.mu.Unlock()
+			return
+		}
+		if !c.started {
+			// Nothing was ever added or listened to: there is no dispatcher
+			// and no finalizer to wait for.
+			c.st = stateClosed
+			close(c.closing)
+			close(c.done)
 			c.mu.Unlock()
 			return
 		}
@@ -263,6 +283,9 @@ func (c *StreamController[T]) listen(obs Observer[T], cfg listenConfig) (*Subscr
 	first := false
 	var initial []Event[T]
 
+	if !closed {
+		c.ensureStartedLocked()
+	}
 	if c.broadcast {
 		first = !closed && len(c.subs) == 0
 	} else {
