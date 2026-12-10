@@ -239,17 +239,12 @@ func (s *Subscription[T]) run() {
 			continue
 		}
 
-		if ev, ok := s.pop(); ok {
+		if ev, ok, closed := s.next(); ok {
 			if !s.deliver(ev) {
 				return
 			}
 			continue
-		}
-
-		s.bufMu.Lock()
-		closed := s.closed
-		s.bufMu.Unlock()
-		if closed {
+		} else if closed {
 			s.done()
 			return
 		}
@@ -347,25 +342,33 @@ func (s *Subscription[T]) push(ev Event[T]) bool {
 	}
 }
 
-func (s *Subscription[T]) pop() (Event[T], bool) {
+// next atomically pops the next event or reports that the subscription is
+// closed. Keeping the pop and the closed check under the same lock prevents a
+// push/close race from losing the last queued event.
+func (s *Subscription[T]) next() (Event[T], bool, bool) {
 	s.bufMu.Lock()
 	defer s.bufMu.Unlock()
 
-	if s.paused || len(s.queue) == 0 {
-		if !s.paused && !s.closed && !s.waiting {
-			s.waiting = true
-			// Wake a producer blocked on an unbuffered queue.
-			signal(s.space)
-		}
-		var zero Event[T]
-		return zero, false
+	var zero Event[T]
+	if s.paused {
+		return zero, false, false
 	}
-
-	ev := s.queue[0]
-	s.queue = s.queue[1:]
-	s.waiting = false
-	signal(s.space)
-	return ev, true
+	if len(s.queue) > 0 {
+		ev := s.queue[0]
+		s.queue = s.queue[1:]
+		s.waiting = false
+		signal(s.space)
+		return ev, true, false
+	}
+	if s.closed {
+		return zero, false, true
+	}
+	if !s.waiting {
+		s.waiting = true
+		// Wake a producer blocked on an unbuffered queue.
+		signal(s.space)
+	}
+	return zero, false, false
 }
 
 // close marks the subscription as ended. The worker drains queued events and
