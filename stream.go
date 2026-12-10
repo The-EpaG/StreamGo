@@ -10,6 +10,7 @@ type Stream[T any] struct {
 	c        *StreamController[T]
 	mu       sync.Mutex
 	listened bool
+	onListen func()
 }
 
 // Listen attaches an observer to the stream.
@@ -37,5 +38,12 @@ func (s *Stream[T]) listen(obs Observer[T], cfg listenConfig) (*Subscription[T],
 		s.listened = true
 		s.mu.Unlock()
 	}
-	return c.listen(obs, cfg)
+	sub, err := c.listen(obs, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if s.onListen != nil {
+		s.onListen()
+	}
+	return sub, nil
 }

@@ -146,6 +146,93 @@ func TestSynctest_PauseBuffersWithoutBlockingOthers(t *testing.T) {
 	})
 }
 
+func TestSynctest_TakeStopsSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := NewStreamController[int](WithBuffer(8))
+		derived := Take(src.Stream(), 3)
+
+		var (
+			mu  sync.Mutex
+			got []int
+		)
+		sub, err := derived.Listen(Observer[int]{
+			OnData: func(v int) {
+				mu.Lock()
+				got = append(got, v)
+				mu.Unlock()
+			},
+		})
+		if err != nil {
+			t.Fatalf("Listen() = %v", err)
+		}
+
+		go func() {
+			for i := 0; i < 10; i++ {
+				if err := src.Add(i); err != nil {
+					t.Errorf("Add(%d) = %v", i, err)
+				}
+			}
+			_ = src.Close()
+		}()
+
+		<-sub.Done()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != 3 {
+			t.Fatalf("received %d events, want 3", len(got))
+		}
+		for i, v := range got {
+			if v != i {
+				t.Fatalf("event %d = %d, want %d", i, v, i)
+			}
+		}
+	})
+}
+
+func TestSynctest_TransformBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := NewBroadcastController[int](WithBuffer(0))
+		derived := Map(src.Stream(), func(v int) int { return v * 2 })
+
+		var (
+			mu  sync.Mutex
+			got []int
+		)
+		sub, err := derived.Listen(Observer[int]{
+			OnData: func(v int) {
+				time.Sleep(5 * time.Millisecond)
+				mu.Lock()
+				got = append(got, v)
+				mu.Unlock()
+			},
+		})
+		if err != nil {
+			t.Fatalf("Listen() = %v", err)
+		}
+
+		go func() {
+			for i := 0; i < 20; i++ {
+				if err := src.Add(i); err != nil {
+					t.Errorf("Add(%d) = %v", i, err)
+				}
+			}
+			_ = src.Close()
+		}()
+
+		<-sub.Done()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != 20 {
+			t.Fatalf("received %d events, want 20", len(got))
+		}
+		for i, v := range got {
+			if v != i*2 {
+				t.Fatalf("event %d = %d, want %d", i, v, i*2)
+			}
+		}
+	})
+}
+
 func TestSynctest_CloseFromCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewBroadcastController[int](WithBuffer(1))
