@@ -110,10 +110,12 @@ func (s *Subscription[T]) Cancel() {
 
 func (s *Subscription[T]) cancel() {
 	s.cancelOnce.Do(func() {
-		close(s.cancelCh)
+		// Remove the subscription (and fire OnCancel) before waking the worker,
+		// so a concurrent natural completion cannot race us to the map entry.
 		if s.teardown != nil {
 			s.teardown()
 		}
+		close(s.cancelCh)
 	})
 }
 
