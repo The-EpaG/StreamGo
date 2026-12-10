@@ -495,6 +495,41 @@ func TestController_MaxSubscribers(t *testing.T) {
 	}
 }
 
+func TestController_MaxSubscribersUnlimited(t *testing.T) {
+	c := newTestController[int](t, true)
+	subs := make([]*Subscription[int], 0, 200)
+	for i := 0; i < 200; i++ {
+		subs = append(subs, mustListen(t, c.Stream(), Observer[int]{}))
+	}
+	for _, sub := range subs {
+		sub.Cancel()
+	}
+	for _, sub := range subs {
+		<-sub.Done()
+	}
+}
+
+func TestController_WaitNilContextOnClosedController(t *testing.T) {
+	c := newTestController[int](t, false)
+	_ = c.Close()
+
+	//lint:ignore SA1012 nil context is part of the API contract
+	if err := c.Wait(nil); err != nil {
+		t.Fatalf("Wait(nil) = %v, want nil", err)
+	}
+}
+
+func TestController_AddErrorContextCanceled(t *testing.T) {
+	c := newTestController[int](t, false)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := c.AddErrorContext(ctx, errors.New("boom")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("AddErrorContext() = %v, want context.Canceled", err)
+	}
+}
+
 func TestController_ListenAfterCloseBroadcast(t *testing.T) {
 	c := newTestController[int](t, true)
 	_ = c.Close()

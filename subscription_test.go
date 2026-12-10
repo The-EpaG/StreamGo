@@ -523,6 +523,33 @@ func TestSubscription_DropOldestUnbufferedDropsNewest(t *testing.T) {
 	}
 }
 
+func TestSubscription_CancelAndWaitTimeout(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+
+	var h *subHarness[int]
+	h = newSubHarness[int](t, func(cfg *subscriptionConfig[int]) {
+		cfg.obs.OnData = func(v int) {
+			once.Do(func() { close(started) })
+			<-gate
+			h.dataCh <- v
+		}
+	})
+
+	h.send(dataEvent(1))
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := h.sub.CancelAndWait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CancelAndWait() = %v, want deadline exceeded", err)
+	}
+
+	close(gate)
+	waitSubDone(t, h.sub)
+}
+
 func TestSubscription_NilContext(t *testing.T) {
 	h := newSubHarness[int](t, nil)
 	//lint:ignore SA1012 nil context is part of the API contract
