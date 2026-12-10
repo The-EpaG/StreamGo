@@ -561,6 +561,52 @@ func TestSubscription_CancelAndWaitTimeout(t *testing.T) {
 	waitSubDone(t, h.sub)
 }
 
+func TestSubscription_PauseUnblocksBlockedPush(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+
+	var h *subHarness[int]
+	h = newSubHarness[int](t, func(cfg *subscriptionConfig[int]) {
+		cfg.capacity = 1
+		cfg.policy = Block
+		cfg.obs.OnData = func(v int) {
+			once.Do(func() { close(started) })
+			if v == 0 {
+				<-gate
+			}
+			h.dataCh <- v
+		}
+	})
+
+	h.send(dataEvent(0))
+	<-started
+	h.send(dataEvent(1))
+
+	sent := make(chan struct{})
+	go func() {
+		h.send(dataEvent(2))
+		close(sent)
+	}()
+
+	// Give the producer goroutine a chance to reach the blocked push.
+	time.Sleep(10 * time.Millisecond)
+	h.sub.Pause()
+
+	select {
+	case <-sent:
+	case <-time.After(2 * time.Second):
+		t.Fatal("push remained blocked after Pause")
+	}
+
+	close(gate)
+	h.sub.Resume()
+
+	expectData(t, h, 0)
+	expectData(t, h, 1)
+	expectData(t, h, 2)
+}
+
 func TestSubscription_NilContext(t *testing.T) {
 	h := newSubHarness[int](t, nil)
 	//lint:ignore SA1012 nil context is part of the API contract

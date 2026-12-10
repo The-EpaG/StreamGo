@@ -152,6 +152,9 @@ func (s *Subscription[T]) Pause() {
 	s.bufMu.Unlock()
 
 	signal(s.wake)
+	// A dispatcher may be blocked waiting for queue space. Wake it so it can
+	// observe the paused state and switch to the pause buffer instead.
+	signal(s.space)
 	if s.onPause != nil {
 		s.onPause()
 	}
