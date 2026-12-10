@@ -116,6 +116,18 @@ func TestIterator_ForEachFuncError(t *testing.T) {
 	}
 }
 
+func TestIterator_ForEachStreamError(t *testing.T) {
+	c := newTestController[int](t, false)
+	wantErr := errors.New("stream error")
+	_ = c.AddError(wantErr)
+	_ = c.Close()
+
+	err := c.Stream().ForEach(context.Background(), func(int) error { return nil })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("ForEach() = %v, want %v", err, wantErr)
+	}
+}
+
 func TestIterator_AllBroadcastWithOtherListener(t *testing.T) {
 	c := newTestController[int](t, true, WithBuffer(4))
 

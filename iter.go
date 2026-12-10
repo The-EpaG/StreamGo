@@ -66,6 +66,7 @@ func (s *Stream[T]) ForEach(ctx context.Context, fn func(T) error) error {
 
 	var (
 		fnErr     error
+		streamErr error
 		cancelReq = make(chan struct{}, 1)
 		cancelOne sync.Once
 	)
@@ -78,6 +79,11 @@ func (s *Stream[T]) ForEach(ctx context.Context, fn func(T) error) error {
 					fnErr = err
 				}
 				cancelOne.Do(func() { cancelReq <- struct{}{} })
+			}
+		},
+		OnError: func(err error) {
+			if streamErr == nil {
+				streamErr = err
 			}
 		},
 	})
@@ -104,6 +110,9 @@ func (s *Stream[T]) ForEach(ctx context.Context, fn func(T) error) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if streamErr != nil {
+		return streamErr
 	}
 	return sub.Err()
 }
