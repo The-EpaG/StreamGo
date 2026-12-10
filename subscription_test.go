@@ -186,6 +186,17 @@ func TestSubscription_CancelIdempotent(t *testing.T) {
 	}
 }
 
+func TestSubscription_ReentrantCancelFromOnCancel(t *testing.T) {
+	var sub *Subscription[int]
+	h := newSubHarness[int](t, func(cfg *subscriptionConfig[int]) {
+		cfg.teardown = func() { sub.Cancel() }
+	})
+	sub = h.sub
+
+	sub.Cancel()
+	waitSubDone(t, h.sub)
+}
+
 func TestSubscription_CancelStopsDelivery(t *testing.T) {
 	h := newSubHarness[int](t, nil)
 

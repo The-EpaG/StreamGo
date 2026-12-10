@@ -55,7 +55,7 @@ type Subscription[T any] struct {
 	wake     chan struct{}
 	space    chan struct{}
 
-	cancelOnce sync.Once
+	canceled   atomic.Bool
 	finishOnce sync.Once
 
 	bufMu   sync.Mutex
@@ -109,14 +109,15 @@ func (s *Subscription[T]) Cancel() {
 }
 
 func (s *Subscription[T]) cancel() {
-	s.cancelOnce.Do(func() {
-		// Remove the subscription (and fire OnCancel) before waking the worker,
-		// so a concurrent natural completion cannot race us to the map entry.
-		if s.teardown != nil {
-			s.teardown()
-		}
-		close(s.cancelCh)
-	})
+	if !s.canceled.CompareAndSwap(false, true) {
+		return
+	}
+	// Remove the subscription (and fire OnCancel) before waking the worker,
+	// so a concurrent natural completion cannot race us to the map entry.
+	if s.teardown != nil {
+		s.teardown()
+	}
+	close(s.cancelCh)
 }
 
 // CancelAndWait cancels the subscription and waits until it is finished or the
