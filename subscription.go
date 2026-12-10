@@ -327,12 +327,13 @@ func (s *Subscription[T]) push(ev Event[T]) bool {
 			return true
 		case CancelSubscriber:
 			s.bufMu.Unlock()
+			// Let the worker report the error and cancel the subscription, so
+			// user callbacks never run on the dispatcher goroutine.
 			s.setErr(ErrBackpressure)
 			select {
 			case s.fail <- ErrBackpressure:
 			default:
 			}
-			s.cancel()
 			return false
 		default:
 			if s.paused {
