@@ -187,7 +187,8 @@ func (c *StreamController[T]) Close() error {
 		// Wait for producers that are already inside add, then close the input
 		// channel. No sender can reach the channel after this point.
 		c.sendMu.Lock()
-		c.sendMu.Unlock()
+		//lint:ignore SA2001 intentional barrier: wait for in-flight senders
+		c.sendMu.Unlock() //nolint:staticcheck // intentional barrier: wait for in-flight senders
 		close(c.input)
 	})
 	return nil

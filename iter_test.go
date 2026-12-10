@@ -55,7 +55,8 @@ func TestIterator_BreakCancels(t *testing.T) {
 
 	first := make(chan struct{})
 	go func() {
-		for range c.Stream().All() {
+		seq := c.Stream().All()
+		for range seq { //nolint:errcheck // All returns iter.Seq2, not an error
 			close(first)
 			break
 		}

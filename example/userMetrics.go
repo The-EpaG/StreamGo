@@ -1,3 +1,4 @@
+// Command example demonstrates the StreamGo API with a few small programs.
 package main
 
 import (

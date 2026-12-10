@@ -89,6 +89,8 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met before timeout")
 }
 
+func nilContext() context.Context { return nil }
+
 func newTestController[T any](t *testing.T, broadcast bool, opts ...ControllerOption) *StreamController[T] {
 	t.Helper()
 	var c *StreamController[T]
@@ -242,7 +244,7 @@ func TestController_AddContextNil(t *testing.T) {
 	mustListen(t, c.Stream(), col.observer())
 
 	//lint:ignore SA1012 nil context is part of the API contract
-	if err := c.AddContext(nil, 7); err != nil {
+	if err := c.AddContext(nilContext(), 7); err != nil {
 		t.Fatalf("AddContext(nil) = %v", err)
 	}
 	if got := col.waitData(t); got != 7 {
@@ -514,7 +516,7 @@ func TestController_WaitNilContextOnClosedController(t *testing.T) {
 	_ = c.Close()
 
 	//lint:ignore SA1012 nil context is part of the API contract
-	if err := c.Wait(nil); err != nil {
+	if err := c.Wait(nilContext()); err != nil {
 		t.Fatalf("Wait(nil) = %v, want nil", err)
 	}
 }
@@ -601,7 +603,9 @@ func TestController_HasListener(t *testing.T) {
 
 func TestController_StreamIdentity(t *testing.T) {
 	c := newTestController[int](t, false)
-	if c.Stream() != c.Stream() {
+	first := c.Stream()
+	second := c.Stream()
+	if first != second {
 		t.Fatal("Stream() returned different pointers")
 	}
 }

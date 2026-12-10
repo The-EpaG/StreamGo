@@ -268,8 +268,8 @@ func TestSubscription_UnhandledError(t *testing.T) {
 	h.send(errorEvent[int](errors.New("unhandled")))
 
 	select {
-	case <-h.errCh:
-		t.Fatal("OnError should not be called")
+	case err := <-h.errCh:
+		t.Fatalf("OnError should not be called: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 
@@ -564,7 +564,7 @@ func TestSubscription_CancelAndWaitTimeout(t *testing.T) {
 func TestSubscription_NilContext(t *testing.T) {
 	h := newSubHarness[int](t, nil)
 	//lint:ignore SA1012 nil context is part of the API contract
-	if err := h.sub.CancelAndWait(nil); err != nil {
+	if err := h.sub.CancelAndWait(nilContext()); err != nil {
 		t.Fatalf("CancelAndWait(nil) = %v, want nil", err)
 	}
 }

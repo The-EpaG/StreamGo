@@ -72,7 +72,8 @@ func BenchmarkStreamAll(b *testing.B) {
 			_ = c.Close()
 		}()
 		count := 0
-		for range c.Stream().All() {
+		seq := c.Stream().All()
+		for range seq { //nolint:errcheck // All returns iter.Seq2, not an error
 			count++
 		}
 		if count != events {
