@@ -308,6 +308,12 @@ func (s *Subscription[T]) push(ev Event[T]) bool {
 			s.bufMu.Unlock()
 			return true
 		case DropOldest:
+			if limit == 0 && len(s.queue) == 0 {
+				// No buffered event to evict on an unbuffered queue.
+				s.dropped.Add(1)
+				s.bufMu.Unlock()
+				return true
+			}
 			if len(s.queue) > 0 {
 				s.queue = s.queue[1:]
 				s.dropped.Add(1)

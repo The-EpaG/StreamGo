@@ -487,6 +487,42 @@ func TestSubscription_BackpressureBlock(t *testing.T) {
 	}
 }
 
+func TestSubscription_DropOldestUnbufferedDropsNewest(t *testing.T) {
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+
+	var h *subHarness[int]
+	h = newSubHarness[int](t, func(cfg *subscriptionConfig[int]) {
+		cfg.capacity = 0
+		cfg.policy = DropOldest
+		cfg.obs.OnData = func(v int) {
+			once.Do(func() { close(started) })
+			if v == 0 {
+				<-gate
+			}
+			h.dataCh <- v
+		}
+	})
+
+	waitFor(t, func() bool {
+		h.sub.bufMu.Lock()
+		defer h.sub.bufMu.Unlock()
+		return h.sub.waiting
+	})
+
+	h.send(dataEvent(0))
+	<-started
+	h.send(dataEvent(1))
+	close(gate)
+
+	expectData(t, h, 0)
+	expectNoData(t, h)
+	if got := h.sub.Dropped(); got != 1 {
+		t.Fatalf("Dropped() = %d, want 1", got)
+	}
+}
+
 func TestSubscription_NilContext(t *testing.T) {
 	h := newSubHarness[int](t, nil)
 	//lint:ignore SA1012 nil context is part of the API contract
