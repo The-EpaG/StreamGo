@@ -27,6 +27,7 @@ type subscriptionConfig[T any] struct {
 	onPause       func()
 	onResume      func()
 	teardown      func()
+	onFinish      func()
 }
 
 // Subscription represents a listener attached to a stream.
@@ -46,6 +47,7 @@ type Subscription[T any] struct {
 	onPause       func()
 	onResume      func()
 	teardown      func()
+	onFinish      func()
 
 	cancelCh chan struct{}
 	finished chan struct{}
@@ -81,6 +83,7 @@ func newSubscription[T any](cfg subscriptionConfig[T]) *Subscription[T] {
 		onPause:       cfg.onPause,
 		onResume:      cfg.onResume,
 		teardown:      cfg.teardown,
+		onFinish:      cfg.onFinish,
 		cancelCh:      make(chan struct{}),
 		finished:      make(chan struct{}),
 		fail:          make(chan error, 1),
@@ -209,7 +212,12 @@ func (s *Subscription[T]) finish() {
 }
 
 func (s *Subscription[T]) run() {
-	defer s.finish()
+	defer func() {
+		if s.onFinish != nil {
+			s.onFinish()
+		}
+		s.finish()
+	}()
 
 	if !s.deliverAll(s.initial) {
 		return
@@ -272,6 +280,12 @@ func (s *Subscription[T]) push(ev Event[T]) bool {
 		if s.closed {
 			s.bufMu.Unlock()
 			return false
+		}
+		select {
+		case <-s.cancelCh:
+			s.bufMu.Unlock()
+			return false
+		default:
 		}
 
 		limit := s.capacity
