@@ -23,10 +23,15 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: true
+          cache-dependency-path: go.mod
       - name: Vet
         run: go vet ./...
       - name: Test (race)
-        run: go test -race -shuffle=on -coverprofile=cover.out ./...
+        if: runner.os != 'Windows'
+        run: go test -race -shuffle=on -timeout 5m -coverprofile=cover.out ./...
+      - name: Test (Windows, no race)
+        if: runner.os == 'Windows'
+        run: go test -shuffle=on -timeout 5m ./...
       - name: Upload coverage
         if: matrix.os == 'ubuntu-latest' && matrix.go == '1.25.x'
         uses: actions/upload-artifact@v4
@@ -43,6 +48,7 @@ jobs:
         with:
           go-version: "1.25.x"
           cache: true
+          cache-dependency-path: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
@@ -60,4 +66,11 @@ jobs:
         with:
           go-version: "1.25.x"
           cache: true
-      - run: go test -run='^$' -fuzz=Fuzz -fuzztime=20s ./
+          cache-dependency-path: go.mod
+      - name: Fuzz each target
+        run: |
+          for target in $(go test -list '^Fuzz' ./ | grep '^Fuzz'); do
+            echo "::group::fuzz ${target}"
+            go test -run='^$' -fuzz="^${target}$" -fuzztime=20s ./
+            echo "::endgroup::"
+          done
