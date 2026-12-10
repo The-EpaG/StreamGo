@@ -27,6 +27,13 @@
 // fail-fast alternatives. AddContext lets the producer bound how long it
 // waits for the controller to accept an event.
 //
+// # Iterators and transformations
+//
+// Stream.All and Stream.ForEach consume a stream with Go iterators. Map,
+// Where, Take, Distinct and DistinctFunc build lazy derived streams that
+// forward errors and completion and match the source's single-subscription or
+// broadcast nature.
+//
 // # Differences from Dart
 //
 // StreamGo is intentionally asynchronous: there is no synchronous controller,

@@ -6,7 +6,8 @@
 
 StreamGo brings Dart-style streams to Go: typed events, single-subscription and
 broadcast controllers, `onData` / `onError` / `onDone` callbacks, pause/resume,
-cancellation, configurable backpressure and `context`-aware producers.
+cancellation, configurable backpressure, `context`-aware producers, iterators
+and lazy transformations (`Map`, `Where`, `Take`, `Distinct`).
 
 The package lives at the module root:
 
@@ -200,6 +201,49 @@ when the context is done.
 
 For a single-subscription stream, iterating consumes the only listener.
 
+## Transformations
+
+Derived streams are lazy: the source is listened to only when the first
+listener attaches.
+
+```go
+// Stream[int] -> Stream[string]
+labels := streamgo.Map(numbers, func(n int) string {
+	return fmt.Sprintf("#%d", n)
+})
+
+// Stream[int] -> Stream[int]
+evens := streamgo.Where(numbers, func(n int) bool {
+	return n%2 == 0
+})
+
+// first three data events, then close
+first := streamgo.Take(numbers, 3)
+
+// skip consecutive duplicates: 1,1,2,2,1 -> 1,2,1
+unique := streamgo.Distinct(events)
+
+// custom equality for non-comparable types
+caseInsensitive := streamgo.DistinctFunc(words, strings.EqualFold)
+```
+
+Semantics:
+
+- `Map` transforms every data event and may change the type.
+- `Where` drops data events that do not match the predicate.
+- `Take(n)` forwards at most the first `n` **data** events. Errors encountered
+  before the limit are forwarded. When the limit is reached, the source is
+  unsubscribed and the derived stream closes. `n <= 0` produces an
+  already-closed stream.
+- `Distinct` drops **consecutive** duplicate data events. Errors are forwarded
+  and do not reset the last value.
+- Errors and normal completion propagate through every transformation.
+- The derived stream has the same single-subscription/broadcast nature as its
+  source and inherits buffer/backpressure settings.
+- A transformed stream is **single-use**: once the source ends or its last
+  listener is canceled, it is closed. Create a new transformation to listen
+  again.
+
 ## Subscription lifecycle
 
 ```go
@@ -231,6 +275,13 @@ err := sub.CancelAndWait(ctx)    // waits for the current callback to finish
 - `ListenFuncs(onData, onError, opts...) (*Subscription[T], error)`
 - `All() iter.Seq2[T, error]`, `ForEach(ctx, fn) error`
 
+### Transformations
+
+- `Map[T, U](src, fn) *Stream[U]`
+- `Where(src, pred) *Stream[T]`
+- `Take(src, n) *Stream[T]`
+- `Distinct(src) *Stream[T]`, `DistinctFunc(src, equals) *Stream[T]`
+
 ### Subscription
 
 - `Cancel()`, `CancelAndWait(ctx)`, `Pause()`, `Resume()`, `IsPaused()`
@@ -256,7 +307,7 @@ StreamGo follows Dart's semantics where Go allows it. Intentional differences:
 | Unhandled errors | Zone handler | `WithUnhandledErrorHandler` |
 | Synchronous controller | supported | not supported (callbacks are always async) |
 | Pause / pre-listen buffers | unbounded | bounded by default (1024) |
-| Stream transformations | many | core package, `All`/`ForEach` for consumption |
+| Stream transformations | many | `Map`, `Where`, `Take`, `Distinct` |
 
 ## Development
 

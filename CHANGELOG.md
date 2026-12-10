@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable backpressure: `Block`, `DropNewest`, `DropOldest`, `CancelSubscriber`.
 - `context`-aware `AddContext` / `AddErrorContext`.
 - `iter.Seq2` based consumption with `All` and `ForEach`.
+- Lazy transformations: `Map`, `Where`, `Take`, `Distinct`, `DistinctFunc`.
 - Bounded pause and pre-listen buffers (default 1024 events).
 - Deterministic concurrency tests with `testing/synctest`, fuzz tests and benchmarks.
 
