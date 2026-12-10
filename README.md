@@ -1,150 +1,279 @@
 # StreamGo
 
-StreamGo is a simple Go library that emulates the logic of Dart's Streams, providing a convenient way to handle sequences of asynchronous events.
+[![Go Reference](https://pkg.go.dev/badge/github.com/The-EpaG/StreamGo.svg)](https://pkg.go.dev/github.com/The-EpaG/StreamGo)
+[![Go](https://img.shields.io/badge/go-1.25%2B-00ADD8?logo=go)](https://go.dev/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Features
+StreamGo brings Dart-style streams to Go: typed events, single-subscription and
+broadcast controllers, `onData` / `onError` / `onDone` callbacks, pause/resume,
+cancellation, configurable backpressure and `context`-aware producers.
 
--   **Generic Streams**: Create streams of any data type using Go generics.
--   **Error Handling**: Propagate and handle errors within the stream.
--   **Subscription Management**: Cancel subscriptions to stop listening for events.
--   **Backpressure Handling**: Robust blocking backpressure to ensure zero data loss when subscribers are slow.
--   **Configurable Buffering**: detailed control over buffer sizes per stream.
+The package lives at the module root:
+
+```go
+import streamgo "github.com/The-EpaG/StreamGo"
+```
 
 ## Installation
-
-To use StreamGo in your project, you can use `go get`:
 
 ```bash
 go get github.com/The-EpaG/StreamGo
 ```
 
-## Testing
+Requires **Go 1.25+**.
 
-To run the tests for this project, you can use the standard Go test command.
-
-### Run all tests
-```bash
-go test -v ./pkg/streamgo/...
-```
-
-### Run tests with race detection
-It is recommended to run tests with the `-race` flag to ensure concurrency safety.
-```bash
-go test -v -race ./pkg/streamgo/...
-```
-
-## Usage
-
-Here is a simple example of how to use StreamGo:
+## Quick start
 
 ```go
 package main
 
 import (
-    "fmt"
-    "time"
+	"context"
+	"fmt"
+	"time"
 
-    "github.com/The-EpaG/StreamGo/pkg/streamgo"
+	streamgo "github.com/The-EpaG/StreamGo"
 )
 
 func main() {
-    // 1. Create a new StreamController
-    controller := streamgo.NewStreamController[int]()
+	controller := streamgo.NewStreamController[int]()
+	stream := controller.Stream()
 
-    // 2. Get a Stream from the controller
-    // You can specify a buffer size (e.g., 10) or use default (Stream())
-    stream := controller.StreamWithBuffer(10)
+	stream.ListenFuncs(
+		func(value int) { fmt.Println("data:", value) },
+		func(err error) { fmt.Println("error:", err) },
+	)
 
-    // 3. Listen to the stream
-    subscription := stream.Listen(
-        func(data int) {
-            fmt.Printf("Received data: %d\n", data)
-        },
-        func(err error) {
-            fmt.Printf("Received error: %v\n", err)
-        },
-    )
+	_ = controller.Add(1)
+	_ = controller.Add(2)
+	_ = controller.AddError(fmt.Errorf("boom"))
+	_ = controller.Close()
 
-    // 4. Add data and errors to the stream
-    // This will BLOCK if the buffer is full!
-    controller.Add(1)
-    controller.Add(2)
-    controller.AddError(fmt.Errorf("something went wrong"))
-    controller.Add(3)
-
-    // 5. Close the stream when you're done
-    controller.Close()
-
-    // You can also cancel a subscription
-    subscription.Cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := controller.Wait(ctx); err != nil {
+		fmt.Println("wait:", err)
+	}
 }
 ```
 
-### Example with a custom struct
+Output:
+
+```
+data: 1
+data: 2
+error: boom
+```
+
+## Controllers
+
+| Constructor | Semantics |
+|---|---|
+| `NewStreamController[T]()` | **Single-subscription**: one listener for the lifetime of the stream. Events added before `Listen` are buffered (up to `WithPreListenBuffer`, default 1024). |
+| `NewBroadcastController[T]()` | **Broadcast**: many listeners. Events added while there are no listeners are discarded. |
 
 ```go
-package main
+single := streamgo.NewStreamController[int]()
+single.Add(1) // buffered until Listen
 
-import (
-    "fmt"
+broadcast := streamgo.NewBroadcastController[int]()
+broadcast.Stream().ListenFuncs(func(v int) { /* ... */ }, nil)
+broadcast.Stream().ListenFuncs(func(v int) { /* ... */ }, nil)
+broadcast.Add(2) // delivered to both
+```
 
-    "github.com/The-EpaG/StreamGo/pkg/streamgo"
+For a single-subscription stream, the second `Listen` returns
+`streamgo.ErrAlreadyListened`, even after cancellation.
+
+## Adding events
+
+```go
+err := controller.Add(42)                 // data event
+err  = controller.AddError(errors.New("x")) // error event
+err  = controller.AddContext(ctx, 42)     // bounded wait
+```
+
+`Add` and `AddError` now return errors instead of silently dropping events:
+
+| Error | When |
+|---|---|
+| `ErrClosed` | The controller has been closed. |
+| `ErrNilError` | `AddError(nil)` was called. |
+| `ErrBackpressure` | A bounded pre-listen buffer is full. |
+| `context.Canceled` / `context.DeadlineExceeded` | `AddContext`/`AddErrorContext` stopped waiting. |
+
+If `Add` returns `nil`, the event has been accepted and will be delivered to
+every active subscriber before its `OnDone`. Delivery itself is asynchronous:
+`Add` returns when the controller accepts the event, not when callbacks finish.
+
+## Callbacks
+
+```go
+sub, err := stream.Listen(streamgo.Observer[int]{
+	OnData:  func(value int) { /* ... */ },
+	OnError: func(err error) { /* ... */ },
+	OnDone:  func() { /* stream finished */ },
+})
+```
+
+`ListenFuncs(onData, onError)` is a shortcut for the common case.
+
+Options:
+
+- `WithCancelOnError(true)` cancels the subscription after the first error.
+- `WithObserverBuffer(n)` overrides the queue capacity for a single listener.
+
+If `OnError` is nil, errors are routed to `WithUnhandledErrorHandler` when
+configured, otherwise ignored. `Subscription.Err()` reports the error that
+terminated the subscription.
+
+## Backpressure
+
+Each subscription has its own bounded queue. The policy is configured on the
+controller:
+
+```go
+controller := streamgo.NewBroadcastController[int](
+	streamgo.WithBuffer(64),
+	streamgo.WithBackpressure(streamgo.Block),
 )
+```
 
-type UserMetric struct {
-    UserID string
-    Value  float64
-    Event  string
-}
+| Policy | Behaviour |
+|---|---|
+| `Block` (default) | The dispatcher waits for room. Lossless, but a slow subscriber slows the whole stream. |
+| `DropNewest` | Discards the incoming event when the queue is full. |
+| `DropOldest` | Discards the oldest queued event to make room. |
+| `CancelSubscriber` | Terminates the slow subscription with `ErrBackpressure`; other listeners continue. |
 
-func main() {
-    fmt.Println("--- Stream of Structs (UserMetric) ---")
-    metricController := streamgo.NewStreamController[UserMetric]()
-    metricStream := metricController.Stream()
+`AddContext` bounds how long a producer waits for the controller to accept an
+event. Use `WithBuffer(0)` for rendezvous-style delivery or a positive value to
+absorb bursts.
 
-    metricStream.Listen(
-        func(metric UserMetric) { // T is UserMetric
-            fmt.Printf("   [METRIC Listener] Received metric: %s for User %s\n", metric.Event, metric.UserID)
-        },
-        func(err error) { // onError
-            fmt.Printf("   [METRIC Listener] 🚨 RECEIVED ERROR: %s\n", err.Error())
-        },
-    )
+## Pause and resume
 
-    metricController.Add(UserMetric{UserID: "A101", Value: 5.4, Event: "Login"})
-    metricController.Add(UserMetric{UserID: "B202", Value: 12.1, Event: "Logout"})
-    metricController.AddError(fmt.Errorf("critical metric error"))
-    metricController.Close()
+```go
+sub.Pause()
+// events are buffered up to WithPauseBuffer (default 1024)
+sub.Resume()
+```
+
+While paused, a subscription never blocks the rest of the stream. When the pause
+buffer is full the incoming event is dropped and counted in `sub.Dropped()`.
+`WithPauseBuffer(-1)` restores the unbounded Dart behaviour (use with care).
+
+`Pause`/`Resume` are idempotent and safe for concurrent use. Closing a stream
+while a subscription is paused delays its `OnDone` until `Resume`, matching
+Dart.
+
+## Closing and waiting
+
+```go
+_ = controller.Close() // non-blocking: stops accepting events
+
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+err := controller.Wait(ctx) // waits for queued events and callbacks
+```
+
+`Close` is safe to call from inside a callback. It never waits for callbacks, so
+it cannot deadlock on the goroutine that is running them. `Wait` is the explicit
+barrier.
+
+After `Close`, additional `Add`/`AddError` calls return `ErrClosed`.
+
+## Iterators
+
+```go
+for value, err := range stream.All() {
+	if err != nil {
+		// stream error
+		continue
+	}
+	fmt.Println(value)
 }
 ```
 
-## API Overview
+`All()` returns `iter.Seq2[T, error]`; breaking out of the loop cancels the
+subscription. `ForEach(ctx, fn)` stops on the first error returned by `fn` or
+when the context is done.
 
-### `StreamController[T]`
+For a single-subscription stream, iterating consumes the only listener.
 
-The `StreamController` is the main entry point for creating and managing streams.
+## Subscription lifecycle
 
--   `NewStreamController[T]() *StreamController[T]`: Creates a new stream controller.
--   `Stream() *Stream[T]`: Returns a new stream with default buffering.
--   `StreamWithBuffer(size int) *Stream[T]`: Returns a new stream with specified buffer size.
--   `Add(data T)`: Adds data to the stream. Blocks if any subscriber's buffer is full.
--   `AddError(err error)`: Adds an error to the stream. Blocks if any subscriber's buffer is full.
--   `Close()`: Closes the stream and waits for all listeners to finish.
--   `ForceClose()`: Closes the stream without waiting for listeners.
--   `Wait()`: Waits for all listeners to finish.
+```go
+sub.Cancel()                     // idempotent, stops after the current callback
+err := sub.CancelAndWait(ctx)    // waits for the current callback to finish
+<-sub.Done()                     // closed when the subscription is finished
+```
 
-### `Stream[T]`
+- `OnDone` fires exactly once on normal completion.
+- `OnDone` does not fire on explicit cancellation.
+- `WithCancelOnError` and `CancelSubscriber` terminate the subscription with an
+  error and do not fire `OnDone`.
 
-The `Stream` represents a sequence of asynchronous events.
+## API overview
 
--   `Listen(onData func(T), onError func(error)) *StreamSubscription`: Registers a listener for data and error events.
+### Controller
 
-### `StreamSubscription`
+- `NewStreamController[T](opts...) *StreamController[T]`
+- `NewBroadcastController[T](opts...) *StreamController[T]`
+- `Stream() *Stream[T]`
+- `Add(v T) error`, `AddContext(ctx, v) error`
+- `AddError(err error) error`, `AddErrorContext(ctx, err) error`
+- `Close() error`, `Wait(ctx) error`, `Done() <-chan struct{}`
+- `IsClosed() bool`, `HasListener() bool`
 
-The `StreamSubscription` represents a subscription to a stream.
+### Stream
 
--   `Cancel()`: Cancels the subscription.
+- `Listen(Observer[T], opts...) (*Subscription[T], error)`
+- `ListenFuncs(onData, onError, opts...) (*Subscription[T], error)`
+- `All() iter.Seq2[T, error]`, `ForEach(ctx, fn) error`
+
+### Subscription
+
+- `Cancel()`, `CancelAndWait(ctx)`, `Pause()`, `Resume()`, `IsPaused()`
+- `Done() <-chan struct{}`, `Err() error`, `Dropped() uint64`
+
+### Options
+
+- `WithBuffer(n)`, `WithBackpressure(p)`, `WithMaxSubscribers(n)`
+- `WithPauseBuffer(n)`, `WithPreListenBuffer(n)`
+- `WithUnhandledErrorHandler(fn)`
+- `WithOnListen(fn)`, `WithOnPause(fn)`, `WithOnResume(fn)`, `WithOnCancel(fn)`
+- `WithCancelOnError(bool)`, `WithObserverBuffer(n)`
+
+## Differences from Dart
+
+StreamGo follows Dart's semantics where Go allows it. Intentional differences:
+
+| Aspect | Dart | StreamGo |
+|---|---|---|
+| `add` after close | `StateError` | `ErrClosed` |
+| `addError` | error + optional `StackTrace` | `error` only |
+| `close` | `Future` | `Close()` + `Wait(ctx)` / `Done()` |
+| Unhandled errors | Zone handler | `WithUnhandledErrorHandler` |
+| Synchronous controller | supported | not supported (callbacks are always async) |
+| Pause / pre-listen buffers | unbounded | bounded by default (1024) |
+| Stream transformations | many | core package, `All`/`ForEach` for consumption |
+
+## Development
+
+```bash
+make test     # go test ./...
+make race     # go test -race -shuffle=on
+make stress   # go test -race -shuffle=on -count=100
+make lint     # go vet + golangci-lint
+make bench    # benchmarks
+make fuzz     # 60s of fuzzing
+make cover    # coverage report
+```
+
+The test suite includes deterministic concurrency tests based on
+`testing/synctest`, race-detector runs, fuzz targets, benchmarks, compiled
+examples and goroutine leak checks.
 
 ## License
 
-This project is licensed under the GPL-3.0 License - see the [LICENSE](LICENSE) file for details.
+MIT — see [LICENSE](LICENSE).
